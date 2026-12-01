@@ -143,37 +143,48 @@ export function computeAccountRisk(acc: Account): AccountRiskMetrics {
   const totalPnl = currentBalance - size;
   const totalPnlPct = size > 0 ? (totalPnl / size) * 100 : 0;
 
+  const isUsd = acc.ruleUnit === 'usd';
+
   // Profit target
-  const targetPct = acc.profitTargetPct != null && acc.profitTargetPct > 0 ? acc.profitTargetPct : 0;
-  const hasTarget = size > 0 && targetPct > 0;
-  const targetDollars = hasTarget ? size * (targetPct / 100) : 0;
+  const targetDollars = isUsd
+    ? Math.max(0, Number(acc.profitTargetUsd) || 0)
+    : size > 0 && acc.profitTargetPct != null && acc.profitTargetPct > 0
+      ? size * (acc.profitTargetPct / 100)
+      : 0;
+  const hasTarget = targetDollars > 0;
   const targetBalance = size + targetDollars;
   const targetRemaining = hasTarget ? Math.max(0, targetBalance - currentBalance) : 0;
-  const targetProgressPct = hasTarget && targetDollars > 0
+  const targetProgressPct = hasTarget
     ? Math.max(0, Math.min(100, (totalPnl / targetDollars) * 100))
     : 0;
   const targetHit = hasTarget && totalPnl >= targetDollars - 0.005;
 
   // Max Drawdown (Static from initial size vs Trailing from high-water mark)
-  const maxDdPct = Math.max(0, Number(acc.maxDdPct) || 0);
-  const hasMaxDd = size > 0 && maxDdPct > 0;
-  const maxDdLimitDollars = hasMaxDd ? size * (maxDdPct / 100) : 0;
+  const maxDdLimitDollars = isUsd
+    ? Math.max(0, Number(acc.maxDdUsd) || 0)
+    : size > 0 && acc.maxDdPct > 0
+      ? size * (acc.maxDdPct / 100)
+      : 0;
+  const hasMaxDd = maxDdLimitDollars > 0;
   const maxDdReference = acc.ddType === 'trailing' ? peakBalance : size;
   const maxDdFloor = maxDdReference - maxDdLimitDollars;
   const maxDdUsedDollars = hasMaxDd ? Math.max(0, maxDdReference - currentBalance) : 0;
   const maxDdRemainingDollars = hasMaxDd ? currentBalance - maxDdFloor : 0;
-  const maxDdUsedPct = hasMaxDd && maxDdLimitDollars > 0
+  const maxDdUsedPct = hasMaxDd
     ? Math.max(0, Math.min(100, (maxDdUsedDollars / maxDdLimitDollars) * 100))
     : 0;
   const maxDdBreached = hasMaxDd && currentBalance <= maxDdFloor + 0.005;
 
   // Daily Drawdown
-  const dailyDdPct = Math.max(0, Number(acc.dailyDdPct) || 0);
-  const hasDailyDd = size > 0 && dailyDdPct > 0;
-  const dailyDdLimitDollars = hasDailyDd ? size * (dailyDdPct / 100) : 0;
+  const dailyDdLimitDollars = isUsd
+    ? Math.max(0, Number(acc.dailyDdUsd) || 0)
+    : size > 0 && acc.dailyDdPct > 0
+      ? size * (acc.dailyDdPct / 100)
+      : 0;
+  const hasDailyDd = dailyDdLimitDollars > 0;
   const dailyLossUsed = dailyPnl < 0 ? Math.abs(dailyPnl) : 0;
   const dailyDdRemainingDollars = hasDailyDd ? dailyDdLimitDollars - dailyLossUsed : 0;
-  const dailyDdUsedPct = hasDailyDd && dailyDdLimitDollars > 0
+  const dailyDdUsedPct = hasDailyDd
     ? Math.max(0, Math.min(100, (dailyLossUsed / dailyDdLimitDollars) * 100))
     : 0;
   const dailyDdBreached = hasDailyDd && dailyLossUsed >= dailyDdLimitDollars - 0.005;

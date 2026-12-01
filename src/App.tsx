@@ -257,6 +257,7 @@ export const App: React.FC = () => {
       nextStage: AccountStage;
       newAccountId: string;
       profitTargetPct: number | null;
+      profitTargetUsd: number | null;
       activationFee: number;
     }
   ): Promise<boolean> => {
@@ -269,6 +270,7 @@ export const App: React.FC = () => {
       peakBalance: account.size,
       dailyPnl: 0,
       profitTargetPct: payload.profitTargetPct,
+      profitTargetUsd: payload.profitTargetUsd,
       balanceUpdatedAt: new Date().toISOString(),
     };
 

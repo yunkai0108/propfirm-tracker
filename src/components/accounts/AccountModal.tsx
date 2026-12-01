@@ -7,8 +7,15 @@ import {
   PROP_FIRMS,
   defaultProfitTargetForStage,
 } from '../../lib/constants';
-import { fmtCompactUSD, todayLocalISO } from '../../lib/format';
-import type { Account, AccountInput, AccountStage, AccountStatus, DrawdownType } from '../../types';
+import { fmtCompactUSD, fmtUSD, todayLocalISO } from '../../lib/format';
+import type {
+  Account,
+  AccountInput,
+  AccountStage,
+  AccountStatus,
+  DrawdownType,
+  RuleUnit,
+} from '../../types';
 
 interface AccountModalProps {
   open: boolean;
@@ -16,6 +23,11 @@ interface AccountModalProps {
   existingFirms: string[];
   onClose: () => void;
   onSave: (input: AccountInput, options: { editingId?: string; autoLogFee: boolean }) => Promise<boolean>;
+}
+
+function formatCleanNum(n: number): string {
+  if (!Number.isFinite(n)) return '';
+  return String(parseFloat(n.toFixed(2)));
 }
 
 export const AccountModal: React.FC<AccountModalProps> = ({
@@ -38,11 +50,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const [autoLogFee, setAutoLogFee] = useState(true);
   const [notes, setNotes] = useState('');
 
-  // Drawdown & Target rules
+  // Drawdown & Target rules (supports both '%' and '$' modes)
   const [ddType, setDdType] = useState<DrawdownType>('static');
-  const [maxDdPct, setMaxDdPct] = useState('10');
-  const [dailyDdPct, setDailyDdPct] = useState('5');
-  const [profitTargetPct, setProfitTargetPct] = useState('8');
+  const [ruleUnit, setRuleUnit] = useState<RuleUnit>('pct');
+  const [maxDdVal, setMaxDdVal] = useState('10');
+  const [dailyDdVal, setDailyDdVal] = useState('5');
+  const [profitTargetVal, setProfitTargetVal] = useState('8');
   const [targetTouched, setTargetTouched] = useState(false);
 
   // Balance fields when editing
@@ -70,9 +83,23 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       setAutoLogFee(false);
       setNotes(editingAccount.notes || '');
       setDdType(editingAccount.ddType);
-      setMaxDdPct(String(editingAccount.maxDdPct));
-      setDailyDdPct(String(editingAccount.dailyDdPct));
-      setProfitTargetPct(editingAccount.profitTargetPct != null ? String(editingAccount.profitTargetPct) : '');
+      const unit: RuleUnit = editingAccount.ruleUnit === 'usd' ? 'usd' : 'pct';
+      setRuleUnit(unit);
+
+      if (unit === 'usd') {
+        setMaxDdVal(editingAccount.maxDdUsd != null ? String(editingAccount.maxDdUsd) : '');
+        setDailyDdVal(editingAccount.dailyDdUsd != null ? String(editingAccount.dailyDdUsd) : '');
+        setProfitTargetVal(
+          editingAccount.profitTargetUsd != null ? String(editingAccount.profitTargetUsd) : ''
+        );
+      } else {
+        setMaxDdVal(String(editingAccount.maxDdPct));
+        setDailyDdVal(String(editingAccount.dailyDdPct));
+        setProfitTargetVal(
+          editingAccount.profitTargetPct != null ? String(editingAccount.profitTargetPct) : ''
+        );
+      }
+
       setTargetTouched(true);
       setCurrentBalance(String(editingAccount.currentBalance));
       setPeakBalance(String(editingAccount.peakBalance));
@@ -89,9 +116,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       setAutoLogFee(true);
       setNotes('');
       setDdType('static');
-      setMaxDdPct('10');
-      setDailyDdPct('5');
-      setProfitTargetPct('8');
+      setRuleUnit('pct');
+      setMaxDdVal('10');
+      setDailyDdVal('5');
+      setProfitTargetVal('8');
       setTargetTouched(false);
       setCurrentBalance('');
       setPeakBalance('');
@@ -99,12 +127,55 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     }
   }, [open, editingAccount]);
 
+  const parsedSizeNum = parseFloat(size);
+  const validSize = Number.isFinite(parsedSizeNum) && parsedSizeNum > 0 ? parsedSizeNum : 0;
+
+  const handleUnitSwitch = (nextUnit: RuleUnit) => {
+    if (nextUnit === ruleUnit) return;
+    if (validSize > 0) {
+      const convert = (raw: string) => {
+        const n = parseFloat(raw);
+        if (!Number.isFinite(n) || raw.trim() === '') return raw;
+        return nextUnit === 'usd'
+          ? formatCleanNum((validSize * n) / 100)
+          : formatCleanNum((n / validSize) * 100);
+      };
+      setProfitTargetVal((v) => convert(v));
+      setMaxDdVal((v) => convert(v));
+      setDailyDdVal((v) => convert(v));
+    }
+    setRuleUnit(nextUnit);
+  };
+
   const handleStageChange = (nextStage: AccountStage) => {
     setPhase(nextStage);
     if (!isEditing && !targetTouched) {
-      const def = defaultProfitTargetForStage(nextStage);
-      setProfitTargetPct(def != null ? String(def) : '');
+      const defPct = defaultProfitTargetForStage(nextStage);
+      if (defPct == null) {
+        setProfitTargetVal('');
+      } else if (ruleUnit === 'usd' && validSize > 0) {
+        setProfitTargetVal(formatCleanNum((validSize * defPct) / 100));
+      } else {
+        setProfitTargetVal(String(defPct));
+      }
     }
+  };
+
+  const renderEquivalentHint = (raw: string) => {
+    const n = parseFloat(raw);
+    if (!validSize || !Number.isFinite(n) || n <= 0) return null;
+    if (ruleUnit === 'pct') {
+      return (
+        <div className="font-numeric mt-1 text-[10px] text-zinc-500">
+          = {fmtUSD((validSize * n) / 100, { decimals: 0 })}
+        </div>
+      );
+    }
+    return (
+      <div className="font-numeric mt-1 text-[10px] text-zinc-500">
+        = {((n / validSize) * 100).toFixed(2).replace(/\.?0+$/, '')}%
+      </div>
+    );
   };
 
   const firmOptions = Array.from(new Set([...PROP_FIRMS, ...existingFirms.filter(Boolean)])).sort();
@@ -119,37 +190,69 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     const parsedSize = parseFloat(size);
     const parsedSplit = parseFloat(split);
     const parsedFee = fee.trim() === '' ? 0 : parseFloat(fee);
-    const parsedMaxDd = maxDdPct.trim() === '' ? 0 : parseFloat(maxDdPct);
-    const parsedDailyDd = dailyDdPct.trim() === '' ? 0 : parseFloat(dailyDdPct);
-    const parsedTarget = profitTargetPct.trim() === '' ? null : parseFloat(profitTargetPct);
+    const parsedMaxDd = maxDdVal.trim() === '' ? 0 : parseFloat(maxDdVal);
+    const parsedDailyDd = dailyDdVal.trim() === '' ? 0 : parseFloat(dailyDdVal);
+    const parsedTarget = profitTargetVal.trim() === '' ? null : parseFloat(profitTargetVal);
 
     if (!trimmedFirm) return setError('Prop firm name is required.');
     if (!trimmedId) return setError('Account ID or alias is required.');
-    if (!Number.isFinite(parsedSize) || parsedSize <= 0) return setError('Account size must be greater than $0.');
+    if (!Number.isFinite(parsedSize) || parsedSize <= 0) {
+      return setError('Account size must be greater than $0.');
+    }
     if (!Number.isFinite(parsedSplit) || parsedSplit < 0 || parsedSplit > 100) {
       return setError('Profit split must be between 0% and 100%.');
     }
     if (!Number.isFinite(parsedFee) || parsedFee < 0) return setError('Challenge fee cannot be negative.');
-    if (!Number.isFinite(parsedMaxDd) || parsedMaxDd < 0 || parsedMaxDd > 100) {
-      return setError('Max drawdown % must be between 0 and 100.');
-    }
-    if (!Number.isFinite(parsedDailyDd) || parsedDailyDd < 0 || parsedDailyDd > 100) {
-      return setError('Daily drawdown % must be between 0 and 100.');
-    }
-    if (parsedTarget !== null && (!Number.isFinite(parsedTarget) || parsedTarget < 0 || parsedTarget > 500)) {
-      return setError('Profit target % must be a valid positive number (or leave blank).');
+
+    if (ruleUnit === 'pct') {
+      if (!Number.isFinite(parsedMaxDd) || parsedMaxDd < 0 || parsedMaxDd > 100) {
+        return setError('Max drawdown % must be between 0 and 100.');
+      }
+      if (!Number.isFinite(parsedDailyDd) || parsedDailyDd < 0 || parsedDailyDd > 100) {
+        return setError('Daily drawdown % must be between 0 and 100.');
+      }
+      if (parsedTarget !== null && (!Number.isFinite(parsedTarget) || parsedTarget < 0 || parsedTarget > 500)) {
+        return setError('Profit target % must be a valid positive number (or leave blank).');
+      }
+    } else {
+      if (!Number.isFinite(parsedMaxDd) || parsedMaxDd < 0 || parsedMaxDd > parsedSize) {
+        return setError('Max drawdown ($) must be between $0 and the account size.');
+      }
+      if (!Number.isFinite(parsedDailyDd) || parsedDailyDd < 0 || parsedDailyDd > parsedSize) {
+        return setError('Daily drawdown ($) must be between $0 and the account size.');
+      }
+      if (parsedTarget !== null && (!Number.isFinite(parsedTarget) || parsedTarget < 0)) {
+        return setError('Profit target ($) must be a valid positive amount (or leave blank).');
+      }
     }
 
     const parsedBal = isEditing && currentBalance.trim() !== '' ? parseFloat(currentBalance) : parsedSize;
     if (!Number.isFinite(parsedBal) || parsedBal < 0) {
       return setError('Current balance must be a valid non-negative number.');
     }
-    const parsedPeakRaw = isEditing && peakBalance.trim() !== '' ? parseFloat(peakBalance) : Math.max(parsedSize, parsedBal);
-    const parsedPeak = Number.isFinite(parsedPeakRaw) ? Math.max(parsedSize, parsedBal, parsedPeakRaw) : Math.max(parsedSize, parsedBal);
+    const parsedPeakRaw =
+      isEditing && peakBalance.trim() !== '' ? parseFloat(peakBalance) : Math.max(parsedSize, parsedBal);
+    const parsedPeak = Number.isFinite(parsedPeakRaw)
+      ? Math.max(parsedSize, parsedBal, parsedPeakRaw)
+      : Math.max(parsedSize, parsedBal);
     const parsedDaily = isEditing && dailyPnl.trim() !== '' ? parseFloat(dailyPnl) : 0;
     if (!Number.isFinite(parsedDaily)) {
       return setError("Today's P&L must be a valid number.");
     }
+
+    const profitTargetPct =
+      ruleUnit === 'pct'
+        ? parsedTarget && parsedTarget > 0
+          ? parsedTarget
+          : null
+        : parsedTarget && parsedTarget > 0
+          ? parseFloat(((parsedTarget / parsedSize) * 100).toFixed(2))
+          : null;
+
+    const maxDdPct =
+      ruleUnit === 'pct' ? parsedMaxDd : parseFloat(((parsedMaxDd / parsedSize) * 100).toFixed(2));
+    const dailyDdPct =
+      ruleUnit === 'pct' ? parsedDailyDd : parseFloat(((parsedDailyDd / parsedSize) * 100).toFixed(2));
 
     const input: AccountInput = {
       firm: trimmedFirm,
@@ -165,9 +268,13 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       currentBalance: parsedBal,
       peakBalance: parsedPeak,
       dailyPnl: parsedDaily,
-      profitTargetPct: parsedTarget && parsedTarget > 0 ? parsedTarget : null,
-      maxDdPct: parsedMaxDd,
-      dailyDdPct: parsedDailyDd,
+      ruleUnit,
+      profitTargetPct,
+      maxDdPct,
+      dailyDdPct,
+      profitTargetUsd: ruleUnit === 'usd' && parsedTarget && parsedTarget > 0 ? parsedTarget : null,
+      maxDdUsd: ruleUnit === 'usd' && parsedMaxDd > 0 ? parsedMaxDd : null,
+      dailyDdUsd: ruleUnit === 'usd' && parsedDailyDd > 0 ? parsedDailyDd : null,
       ddType,
       balanceUpdatedAt: editingAccount?.balanceUpdatedAt ?? new Date().toISOString(),
     };
@@ -184,12 +291,18 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     }
   };
 
+  const unitLabel = ruleUnit === 'usd' ? '$' : '%';
+
   return (
     <Modal
       open={open}
       onClose={saving ? () => {} : onClose}
       title={isEditing ? `Edit Account — ${editingAccount?.id}` : 'Add Prop Firm Account'}
-      subtitle={isEditing ? 'Update stage, status, drawdown rules, or balance.' : 'Configure your account size, stage, and risk limits.'}
+      subtitle={
+        isEditing
+          ? 'Update stage, status, drawdown rules, or balance.'
+          : 'Configure your account size, stage, and risk limits.'
+      }
       maxWidthClass="max-w-2xl"
     >
       <form onSubmit={handleSubmit} className="space-y-5">
@@ -340,77 +453,118 @@ export const AccountModal: React.FC<AccountModalProps> = ({
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="text-xs font-semibold text-zinc-200">Drawdown &amp; Target Rules</div>
-              <div className="text-[11px] text-zinc-500">Powers live risk buffers &amp; target progress bars</div>
+              <div className="text-[11px] text-zinc-500">
+                Powers live risk buffers &amp; target progress bars
+              </div>
             </div>
-            <div className="inline-flex rounded-lg border border-white/[0.08] bg-[#0a0b0e] p-0.5">
-              {(['static', 'trailing'] as const).map((t) => (
+
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Unit Toggle: % vs $ */}
+              <div
+                className="inline-flex rounded-lg border border-white/[0.08] bg-[#0a0b0e] p-0.5"
+                role="group"
+                aria-label="Rule unit"
+              >
                 <button
-                  key={t}
                   type="button"
-                  onClick={() => setDdType(t)}
-                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium capitalize transition-colors ${
-                    ddType === t ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400 hover:text-zinc-200'
+                  id="rule-unit-pct"
+                  onClick={() => handleUnitSwitch('pct')}
+                  className={`font-numeric rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                    ruleUnit === 'pct' ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  {t === 'trailing' ? 'Trailing (HWM)' : 'Static'}
+                  %
                 </button>
-              ))}
+                <button
+                  type="button"
+                  id="rule-unit-usd"
+                  onClick={() => handleUnitSwitch('usd')}
+                  className={`font-numeric rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                    ruleUnit === 'usd' ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  $
+                </button>
+              </div>
+
+              {/* Drawdown Type Toggle: Static vs Trailing */}
+              <div
+                className="inline-flex rounded-lg border border-white/[0.08] bg-[#0a0b0e] p-0.5"
+                role="group"
+                aria-label="Drawdown type"
+              >
+                {(['static', 'trailing'] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setDdType(t)}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium capitalize transition-colors ${
+                      ddType === t ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {t === 'trailing' ? 'Trailing (HWM)' : 'Static'}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label htmlFor="acc-target-pct" className="mb-1.5 block text-xs font-medium text-zinc-400">
-                Profit Target (%)
+                Profit Target ({unitLabel})
               </label>
               <input
                 id="acc-target-pct"
                 type="number"
                 min="0"
-                max="500"
-                step="0.1"
-                value={profitTargetPct}
+                max={ruleUnit === 'pct' ? '500' : undefined}
+                step={ruleUnit === 'usd' ? '0.01' : '0.1'}
+                value={profitTargetVal}
                 onChange={(e) => {
                   setTargetTouched(true);
-                  setProfitTargetPct(e.target.value);
+                  setProfitTargetVal(e.target.value);
                 }}
                 placeholder="None (Funded)"
                 className="input-base font-numeric"
               />
+              {renderEquivalentHint(profitTargetVal)}
             </div>
 
             <div>
               <label htmlFor="acc-max-dd" className="mb-1.5 block text-xs font-medium text-zinc-400">
-                Max Drawdown (%)
+                Max Drawdown ({unitLabel})
               </label>
               <input
                 id="acc-max-dd"
                 type="number"
                 min="0"
-                max="100"
-                step="0.1"
-                value={maxDdPct}
-                onChange={(e) => setMaxDdPct(e.target.value)}
-                placeholder="10"
+                max={ruleUnit === 'pct' ? '100' : undefined}
+                step={ruleUnit === 'usd' ? '0.01' : '0.1'}
+                value={maxDdVal}
+                onChange={(e) => setMaxDdVal(e.target.value)}
+                placeholder={ruleUnit === 'usd' ? '2500' : '10'}
                 className="input-base font-numeric"
               />
+              {renderEquivalentHint(maxDdVal)}
             </div>
 
             <div>
               <label htmlFor="acc-daily-dd" className="mb-1.5 block text-xs font-medium text-zinc-400">
-                Daily Drawdown (%)
+                Daily Drawdown ({unitLabel})
               </label>
               <input
                 id="acc-daily-dd"
                 type="number"
                 min="0"
-                max="100"
-                step="0.1"
-                value={dailyDdPct}
-                onChange={(e) => setDailyDdPct(e.target.value)}
-                placeholder="5"
+                max={ruleUnit === 'pct' ? '100' : undefined}
+                step={ruleUnit === 'usd' ? '0.01' : '0.1'}
+                value={dailyDdVal}
+                onChange={(e) => setDailyDdVal(e.target.value)}
+                placeholder={ruleUnit === 'usd' ? '1000' : '5'}
                 className="input-base font-numeric"
               />
+              {renderEquivalentHint(dailyDdVal)}
             </div>
           </div>
 

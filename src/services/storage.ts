@@ -42,6 +42,10 @@ function normalizeDdType(raw?: unknown): DrawdownType {
   return raw === 'trailing' ? 'trailing' : 'static';
 }
 
+function normalizeRuleUnit(raw?: unknown): 'pct' | 'usd' {
+  return raw === 'usd' ? 'usd' : 'pct';
+}
+
 function normalizeExpenseType(raw?: unknown): ExpenseType {
   if (raw === 'Challenge Fee' || raw === 'Reset Fee' || raw === 'Subscription' || raw === 'Other Fee') {
     return raw;
@@ -85,6 +89,7 @@ function sanitizeAccount(r: any): Account {
     currentBalance,
     peakBalance: Math.max(size, rawPeak, currentBalance),
     dailyPnl: Number.isFinite(Number(r?.dailyPnl)) ? Number(r.dailyPnl) : 0,
+    ruleUnit: normalizeRuleUnit(r?.ruleUnit),
     profitTargetPct:
       r?.profitTargetPct === null
         ? null
@@ -93,6 +98,18 @@ function sanitizeAccount(r: any): Account {
           : defaultProfitTargetForStage(phase),
     maxDdPct: Number.isFinite(Number(r?.maxDdPct)) ? Math.max(0, Number(r.maxDdPct)) : 10,
     dailyDdPct: Number.isFinite(Number(r?.dailyDdPct)) ? Math.max(0, Number(r.dailyDdPct)) : 5,
+    profitTargetUsd:
+      r?.profitTargetUsd != null && Number.isFinite(Number(r.profitTargetUsd))
+        ? Math.max(0, Number(r.profitTargetUsd))
+        : null,
+    maxDdUsd:
+      r?.maxDdUsd != null && Number.isFinite(Number(r.maxDdUsd))
+        ? Math.max(0, Number(r.maxDdUsd))
+        : null,
+    dailyDdUsd:
+      r?.dailyDdUsd != null && Number.isFinite(Number(r.dailyDdUsd))
+        ? Math.max(0, Number(r.dailyDdUsd))
+        : null,
     ddType: normalizeDdType(r?.ddType),
     balanceUpdatedAt: typeof r?.balanceUpdatedAt === 'string' ? r.balanceUpdatedAt : null,
   };

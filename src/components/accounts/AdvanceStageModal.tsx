@@ -10,7 +10,13 @@ interface AdvanceStageModalProps {
   onClose: () => void;
   onConfirmAdvance: (
     account: Account,
-    payload: { nextStage: AccountStage; newAccountId: string; profitTargetPct: number | null; activationFee: number }
+    payload: {
+      nextStage: AccountStage;
+      newAccountId: string;
+      profitTargetPct: number | null;
+      profitTargetUsd: number | null;
+      activationFee: number;
+    }
   ) => Promise<boolean>;
 }
 
@@ -21,18 +27,28 @@ export const AdvanceStageModal: React.FC<AdvanceStageModalProps> = ({
 }) => {
   const [nextStage, setNextStage] = useState<AccountStage>('Phase 2');
   const [newAccountId, setNewAccountId] = useState('');
-  const [profitTargetPct, setProfitTargetPct] = useState('5');
+  const [targetVal, setTargetVal] = useState('5');
   const [activationFee, setActivationFee] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const isUsd = account?.ruleUnit === 'usd';
+
+  const formatDefaultTarget = (stage: AccountStage, acc: Account) => {
+    const defPct = defaultProfitTargetForStage(stage);
+    if (defPct == null) return '';
+    if (acc.ruleUnit === 'usd' && acc.size > 0) {
+      return String(parseFloat(((acc.size * defPct) / 100).toFixed(2)));
+    }
+    return String(defPct);
+  };
 
   useEffect(() => {
     if (!account) return;
     const defaultNext: AccountStage = account.phase === 'Phase 1' ? 'Phase 2' : 'Funded';
     setNextStage(defaultNext);
     setNewAccountId(account.id);
-    const defTarget = defaultProfitTargetForStage(defaultNext);
-    setProfitTargetPct(defTarget != null ? String(defTarget) : '');
+    setTargetVal(formatDefaultTarget(defaultNext, account));
     setActivationFee('');
     setError(null);
     setSaving(false);
@@ -45,8 +61,7 @@ export const AdvanceStageModal: React.FC<AdvanceStageModalProps> = ({
 
   const handleStageSelect = (stage: AccountStage) => {
     setNextStage(stage);
-    const defTarget = defaultProfitTargetForStage(stage);
-    setProfitTargetPct(defTarget != null ? String(defTarget) : '');
+    setTargetVal(formatDefaultTarget(stage, account));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -56,21 +71,30 @@ export const AdvanceStageModal: React.FC<AdvanceStageModalProps> = ({
 
     const trimmedId = newAccountId.trim();
     if (!trimmedId) return setError('Account ID cannot be empty.');
-    const parsedTarget = profitTargetPct.trim() === '' ? null : parseFloat(profitTargetPct);
+    const parsedTarget = targetVal.trim() === '' ? null : parseFloat(targetVal);
     if (parsedTarget !== null && (!Number.isFinite(parsedTarget) || parsedTarget < 0)) {
-      return setError('Profit target % must be a valid number or blank.');
+      return setError(`Profit target (${isUsd ? '$' : '%'}) must be a valid number or blank.`);
     }
     const parsedActFee = activationFee.trim() === '' ? 0 : parseFloat(activationFee);
     if (!Number.isFinite(parsedActFee) || parsedActFee < 0) {
       return setError('Activation fee cannot be negative.');
     }
 
+    const profitTargetPct =
+      parsedTarget && parsedTarget > 0
+        ? isUsd && account.size > 0
+          ? parseFloat(((parsedTarget / account.size) * 100).toFixed(2))
+          : parsedTarget
+        : null;
+    const profitTargetUsd = isUsd && parsedTarget && parsedTarget > 0 ? parsedTarget : null;
+
     setSaving(true);
     try {
       const ok = await onConfirmAdvance(account, {
         nextStage,
         newAccountId: trimmedId,
-        profitTargetPct: parsedTarget && parsedTarget > 0 ? parsedTarget : null,
+        profitTargetPct,
+        profitTargetUsd,
         activationFee: parsedActFee,
       });
       if (ok) onClose();
@@ -133,15 +157,15 @@ export const AdvanceStageModal: React.FC<AdvanceStageModalProps> = ({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label htmlFor="adv-target" className="mb-1.5 block text-xs font-medium text-zinc-400">
-              New Profit Target (%)
+              New Profit Target ({isUsd ? '$' : '%'})
             </label>
             <input
               id="adv-target"
               type="number"
               min="0"
-              step="0.1"
-              value={profitTargetPct}
-              onChange={(e) => setProfitTargetPct(e.target.value)}
+              step={isUsd ? '0.01' : '0.1'}
+              value={targetVal}
+              onChange={(e) => setTargetVal(e.target.value)}
               placeholder="None (Funded)"
               className="input-base font-numeric"
             />

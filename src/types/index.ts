@@ -6,6 +6,8 @@ export type AccountStatus = 'Active' | 'Passed' | 'Breached' | 'Archived';
 
 export type DrawdownType = 'static' | 'trailing';
 
+export type RuleUnit = 'pct' | 'usd';
+
 export type ExpenseType = 'Challenge Fee' | 'Reset Fee' | 'Subscription' | 'Other Fee';
 
 export type PayoutStatus = 'Received' | 'Pending' | 'Processing' | 'Failed';
@@ -28,9 +30,13 @@ export interface Account {
   currentBalance: number;
   peakBalance: number;
   dailyPnl: number;
+  ruleUnit: RuleUnit;
   profitTargetPct: number | null;
   maxDdPct: number;
   dailyDdPct: number;
+  profitTargetUsd: number | null;
+  maxDdUsd: number | null;
+  dailyDdUsd: number | null;
   ddType: DrawdownType;
   balanceUpdatedAt: string | null;
 }

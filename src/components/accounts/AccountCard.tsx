@@ -290,7 +290,11 @@ export const AccountCard: React.FC<AccountCardProps> = ({
             <div>
               <div className="mb-1 flex items-center justify-between text-[11px]">
                 <span className="font-medium text-zinc-400">
-                  Profit Target ({account.profitTargetPct}%)
+                  Profit Target (
+                  {account.ruleUnit === 'usd'
+                    ? fmtUSD(risk.targetDollars, { decimals: 0 })
+                    : `${account.profitTargetPct}%`}
+                  )
                 </span>
                 {risk.targetHit ? (
                   <span className="inline-flex items-center gap-1 font-medium text-emerald-400">
@@ -320,7 +324,11 @@ export const AccountCard: React.FC<AccountCardProps> = ({
             <div>
               <div className="mb-1 flex items-center justify-between text-[11px]">
                 <span className="font-medium text-zinc-400">
-                  Max DD ({account.maxDdPct}%)
+                  Max DD (
+                  {account.ruleUnit === 'usd'
+                    ? fmtUSD(risk.maxDdLimitDollars, { decimals: 0 })
+                    : `${account.maxDdPct}%`}
+                  )
                 </span>
                 <span
                   className={`font-numeric ${
@@ -362,7 +370,11 @@ export const AccountCard: React.FC<AccountCardProps> = ({
             <div>
               <div className="mb-1 flex items-center justify-between text-[11px]">
                 <span className="font-medium text-zinc-400">
-                  Daily DD ({account.dailyDdPct}%)
+                  Daily DD (
+                  {account.ruleUnit === 'usd'
+                    ? fmtUSD(risk.dailyDdLimitDollars, { decimals: 0 })
+                    : `${account.dailyDdPct}%`}
+                  )
                 </span>
                 <span
                   className={`font-numeric ${
