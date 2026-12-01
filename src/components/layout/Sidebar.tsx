@@ -1,21 +1,22 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Activity,
+  Briefcase,
   CreditCard,
+  Download,
   LayoutDashboard,
-  LogOut,
   Menu,
+  Upload,
   Wallet,
   X,
-  Briefcase,
 } from 'lucide-react';
 import type { PageId } from '../../types';
 
 interface SidebarProps {
   activePage: PageId;
   onNavigate: (page: PageId) => void;
-  userEmail: string;
-  onSignOut: () => void;
+  onExportBackup: () => void;
+  onImportBackupFile: (file: File) => void;
   mobileOpen: boolean;
   onMobileOpenChange: (open: boolean) => void;
   counts: {
@@ -24,7 +25,12 @@ interface SidebarProps {
   };
 }
 
-const NAV_ITEMS: { id: PageId; label: string; group: 'Overview' | 'Records'; icon: React.ComponentType<{ className?: string }> }[] = [
+const NAV_ITEMS: {
+  id: PageId;
+  label: string;
+  group: 'Overview' | 'Records';
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
   { id: 'dashboard', label: 'Dashboard', group: 'Overview', icon: LayoutDashboard },
   { id: 'accounts', label: 'Accounts', group: 'Records', icon: Briefcase },
   { id: 'expenses', label: 'Expenses', group: 'Records', icon: CreditCard },
@@ -34,12 +40,14 @@ const NAV_ITEMS: { id: PageId; label: string; group: 'Overview' | 'Records'; ico
 export const Sidebar: React.FC<SidebarProps> = ({
   activePage,
   onNavigate,
-  userEmail,
-  onSignOut,
+  onExportBackup,
+  onImportBackupFile,
   mobileOpen,
   onMobileOpenChange,
   counts,
 }) => {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   useEffect(() => {
     if (!mobileOpen) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -52,6 +60,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const handleSelect = (page: PageId) => {
     onNavigate(page);
     onMobileOpenChange(false);
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      onImportBackupFile(file);
+    }
+    e.target.value = '';
   };
 
   const renderNavContent = (prefix: '' | 'mobile-') => (
@@ -131,22 +147,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
         ))}
       </nav>
 
-      {/* Account Footer */}
+      {/* Local Data Backup Footer */}
       <div className="border-t border-white/[0.07] p-3">
         <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-2.5">
-          <div className="text-[10px] font-medium tracking-wider text-zinc-500 uppercase">Signed in</div>
-          <div className="font-numeric mt-0.5 truncate text-xs text-zinc-300" title={userEmail}>
-            {userEmail}
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-300">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            Saved locally
           </div>
-          <button
-            type="button"
-            id={`${prefix}btn-signout`}
-            onClick={onSignOut}
-            className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-white/[0.08] bg-transparent px-2.5 py-1.5 text-xs font-medium text-zinc-400 transition-colors hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-400"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            Sign Out
-          </button>
+          <p className="mt-0.5 text-[10px] leading-snug text-zinc-500">
+            Stored in this browser. Export JSON anytime for backup.
+          </p>
+          <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              id={`${prefix}btn-export`}
+              onClick={onExportBackup}
+              className="inline-flex items-center justify-center gap-1 rounded-md border border-white/[0.08] bg-transparent px-2 py-1.5 text-[11px] font-medium text-zinc-300 transition-colors hover:bg-white/[0.06] hover:text-white"
+            >
+              <Download className="h-3 w-3" />
+              Export
+            </button>
+            <button
+              type="button"
+              id={`${prefix}btn-import`}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center justify-center gap-1 rounded-md border border-white/[0.08] bg-transparent px-2 py-1.5 text-[11px] font-medium text-zinc-300 transition-colors hover:bg-white/[0.06] hover:text-white"
+            >
+              <Upload className="h-3 w-3" />
+              Import
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -154,6 +184,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="application/json,.json"
+        onChange={handleFileChange}
+        className="hidden"
+        aria-hidden="true"
+      />
+
       {/* Mobile Top Header */}
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-white/[0.07] bg-[#09090b]/90 px-4 backdrop-blur-md lg:hidden">
         <div className="flex items-center gap-2.5">
