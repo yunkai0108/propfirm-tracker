@@ -1,10 +1,23 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { defaultProfitTargetForStage } from './lib/constants';
 import { fmtUSD, todayLocalISO } from './lib/format';
 import { createId, loadLocalStore, parseBackupJson, saveLocalStore } from './services/storage';
+import {
+  clearGistConfig,
+  createSecretSyncGist,
+  findExistingSyncGist,
+  loadGistConfig,
+  pullFromGist,
+  pushToGist,
+  saveGistConfig,
+  verifyGitHubToken,
+  type GistConfig,
+  type SyncStatus,
+} from './services/gistSync';
 import { Sidebar } from './components/layout/Sidebar';
 import { ToastContainer } from './components/ui/ToastContainer';
 import { ConfirmModal } from './components/ui/ConfirmModal';
+import { CloudSyncModal } from './components/sync/CloudSyncModal';
 import { AccountModal } from './components/accounts/AccountModal';
 import { ResetAccountModal } from './components/accounts/ResetAccountModal';
 import { AdvanceStageModal } from './components/accounts/AdvanceStageModal';
@@ -36,6 +49,14 @@ export const App: React.FC = () => {
   const [expenses, setExpenses] = useState<Expense[]>(initialData.expenses);
   const [payouts, setPayouts] = useState<Payout[]>(initialData.payouts);
 
+  const [syncConfig, setSyncConfig] = useState<GistConfig | null>(() => loadGistConfig());
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
+    loadGistConfig() ? 'synced' : 'disconnected'
+  );
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [lastSyncError, setLastSyncError] = useState<string | null>(null);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
+
   const [activePage, setActivePage] = useState<PageId>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -54,6 +75,12 @@ export const App: React.FC = () => {
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
+  // Refs to coordinate local persistence vs. remote sync cleanly
+  const isFirstRenderRef = useRef(true);
+  const skipNextPushRef = useRef(false);
+  const localUpdatedAtRef = useRef<string | null>(initialData.updatedAt);
+  const pushTimerRef = useRef<number | null>(null);
+
   const addToast = useCallback((message: string, variant: ToastVariant = 'success') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     setToasts((prev) => [...prev.slice(-3), { id, message, variant }]);
@@ -66,13 +93,262 @@ export const App: React.FC = () => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Persist every change automatically to localStorage
+  // Persist to localStorage & auto-push to Private GitHub Gist when user mutates data
   useEffect(() => {
-    const ok = saveLocalStore({ accounts, expenses, payouts });
+    if (isFirstRenderRef.current) {
+      isFirstRenderRef.current = false;
+      return;
+    }
+
+    const stamp = localUpdatedAtRef.current && skipNextPushRef.current
+      ? localUpdatedAtRef.current
+      : new Date().toISOString();
+    localUpdatedAtRef.current = stamp;
+
+    const ok = saveLocalStore({ accounts, expenses, payouts }, stamp);
     if (!ok) {
       addToast('Browser storage quota exceeded — export a JSON backup.', 'error');
     }
-  }, [accounts, expenses, payouts, addToast]);
+
+    if (skipNextPushRef.current) {
+      skipNextPushRef.current = false;
+      return;
+    }
+
+    if (!syncConfig) return;
+
+    if (pushTimerRef.current) {
+      window.clearTimeout(pushTimerRef.current);
+    }
+
+    setSyncStatus('syncing');
+    pushTimerRef.current = window.setTimeout(async () => {
+      const res = await pushToGist(syncConfig.token, syncConfig.gistId, {
+        accounts,
+        expenses,
+        payouts,
+        updatedAt: stamp,
+      });
+      if (res.error) {
+        setSyncStatus('error');
+        setLastSyncError(res.error);
+        addToast(`Cloud sync failed: ${res.error}`, 'error');
+      } else {
+        setSyncStatus('synced');
+        setLastSyncError(null);
+        setLastSyncedAt(new Date().toISOString());
+      }
+    }, 750);
+
+    return () => {
+      if (pushTimerRef.current) window.clearTimeout(pushTimerRef.current);
+    };
+  }, [accounts, expenses, payouts, syncConfig, addToast]);
+
+  // Smart two-way sync helper used on startup and Quick Sync button
+  const runSmartSync = useCallback(
+    async (cfg: GistConfig, silentIfUpToDate = true) => {
+      setSyncStatus('syncing');
+      setLastSyncError(null);
+
+      const pulled = await pullFromGist(cfg.token, cfg.gistId);
+      if (pulled.error || !pulled.data) {
+        setSyncStatus('error');
+        setLastSyncError(pulled.error || 'Sync failed');
+        if (!silentIfUpToDate) addToast(pulled.error || 'Cloud sync failed', 'error');
+        return;
+      }
+
+      const remote = pulled.data;
+      const remoteTs = new Date(remote.updatedAt).getTime() || 0;
+      const localTs = localUpdatedAtRef.current ? new Date(localUpdatedAtRef.current).getTime() || 0 : 0;
+
+      const localHasRecords = accounts.length > 0 || expenses.length > 0 || payouts.length > 0;
+      const remoteHasRecords =
+        remote.accounts.length > 0 || remote.expenses.length > 0 || remote.payouts.length > 0;
+
+      if ((remoteHasRecords && !localHasRecords) || remoteTs > localTs + 1000) {
+        skipNextPushRef.current = true;
+        localUpdatedAtRef.current = remote.updatedAt;
+        setAccounts(remote.accounts);
+        setExpenses(remote.expenses);
+        setPayouts(remote.payouts);
+        setSyncStatus('synced');
+        setLastSyncedAt(new Date().toISOString());
+        addToast('Synced latest records from GitHub Gist', 'info');
+      } else if (localTs > remoteTs + 1000) {
+        const pushRes = await pushToGist(cfg.token, cfg.gistId, {
+          accounts,
+          expenses,
+          payouts,
+          updatedAt: localUpdatedAtRef.current || new Date().toISOString(),
+        });
+        if (pushRes.error) {
+          setSyncStatus('error');
+          setLastSyncError(pushRes.error);
+          if (!silentIfUpToDate) addToast(pushRes.error, 'error');
+          return;
+        }
+        setSyncStatus('synced');
+        setLastSyncedAt(new Date().toISOString());
+        if (!silentIfUpToDate) addToast('Pushed local updates to GitHub Gist');
+      } else {
+        setSyncStatus('synced');
+        setLastSyncedAt(new Date().toISOString());
+        if (!silentIfUpToDate) addToast('Already up to date', 'info');
+      }
+    },
+    [accounts, expenses, payouts, addToast]
+  );
+
+  // Pull latest from Gist on startup if already connected
+  const startupSyncedRef = useRef(false);
+  useEffect(() => {
+    if (startupSyncedRef.current || !syncConfig) return;
+    startupSyncedRef.current = true;
+    void runSmartSync(syncConfig, true);
+  }, [syncConfig, runSmartSync]);
+
+  // Connect a new GitHub PAT: auto-finds existing secret Gist or creates one
+  const handleConnectGist = async (token: string): Promise<{ ok: boolean; error?: string }> => {
+    const userRes = await verifyGitHubToken(token);
+    if (userRes.error || !userRes.username) {
+      return { ok: false, error: userRes.error || 'Could not verify token.' };
+    }
+
+    const existing = await findExistingSyncGist(token);
+    if (existing.error) {
+      return { ok: false, error: existing.error };
+    }
+
+    const localHasData = accounts.length > 0 || expenses.length > 0 || payouts.length > 0;
+
+    if (existing.gistId && existing.htmlUrl) {
+      // Found existing secret Gist from another device!
+      const cfg: GistConfig = {
+        token,
+        gistId: existing.gistId,
+        username: userRes.username,
+        htmlUrl: existing.htmlUrl,
+      };
+      const pulled = await pullFromGist(token, existing.gistId);
+      if (pulled.error || !pulled.data) {
+        return { ok: false, error: pulled.error || 'Failed to read existing Gist.' };
+      }
+
+      saveGistConfig(cfg);
+      setSyncConfig(cfg);
+      setLastSyncError(null);
+
+      const remoteHasData =
+        pulled.data.accounts.length > 0 ||
+        pulled.data.expenses.length > 0 ||
+        pulled.data.payouts.length > 0;
+
+      if (remoteHasData) {
+        skipNextPushRef.current = true;
+        localUpdatedAtRef.current = pulled.data.updatedAt;
+        setAccounts(pulled.data.accounts);
+        setExpenses(pulled.data.expenses);
+        setPayouts(pulled.data.payouts);
+        setSyncStatus('synced');
+        setLastSyncedAt(new Date().toISOString());
+        addToast(`Connected @${userRes.username} — loaded ${pulled.data.accounts.length} account(s) from Gist`);
+      } else if (localHasData) {
+        const stamp = new Date().toISOString();
+        localUpdatedAtRef.current = stamp;
+        await pushToGist(token, existing.gistId, { accounts, expenses, payouts, updatedAt: stamp });
+        setSyncStatus('synced');
+        setLastSyncedAt(new Date().toISOString());
+        addToast(`Connected @${userRes.username} — uploaded local data to Gist`);
+      } else {
+        setSyncStatus('synced');
+        setLastSyncedAt(new Date().toISOString());
+        addToast(`Connected @${userRes.username} to existing Secret Gist`);
+      }
+      return { ok: true };
+    }
+
+    // No existing Gist found — create a new Private Secret Gist
+    const stamp = localUpdatedAtRef.current || new Date().toISOString();
+    const created = await createSecretSyncGist(token, {
+      accounts,
+      expenses,
+      payouts,
+      updatedAt: stamp,
+    });
+    if (created.error || !created.gistId || !created.htmlUrl) {
+      return { ok: false, error: created.error || 'Failed to create Secret Gist.' };
+    }
+
+    const cfg: GistConfig = {
+      token,
+      gistId: created.gistId,
+      username: userRes.username,
+      htmlUrl: created.htmlUrl,
+    };
+    saveGistConfig(cfg);
+    setSyncConfig(cfg);
+    setSyncStatus('synced');
+    setLastSyncError(null);
+    setLastSyncedAt(new Date().toISOString());
+    addToast(`Secret Gist created for @${userRes.username} — auto-sync active!`);
+    return { ok: true };
+  };
+
+  const handleManualPull = async () => {
+    if (!syncConfig) return;
+    setSyncStatus('syncing');
+    setLastSyncError(null);
+    const pulled = await pullFromGist(syncConfig.token, syncConfig.gistId);
+    if (pulled.error || !pulled.data) {
+      setSyncStatus('error');
+      setLastSyncError(pulled.error || 'Pull failed');
+      addToast(pulled.error || 'Failed to pull from GitHub Gist', 'error');
+      return;
+    }
+    skipNextPushRef.current = true;
+    localUpdatedAtRef.current = pulled.data.updatedAt;
+    setAccounts(pulled.data.accounts);
+    setExpenses(pulled.data.expenses);
+    setPayouts(pulled.data.payouts);
+    setSyncStatus('synced');
+    setLastSyncedAt(new Date().toISOString());
+    addToast('Pulled latest records from GitHub Gist');
+  };
+
+  const handleManualPush = async () => {
+    if (!syncConfig) return;
+    setSyncStatus('syncing');
+    setLastSyncError(null);
+    const stamp = new Date().toISOString();
+    localUpdatedAtRef.current = stamp;
+    saveLocalStore({ accounts, expenses, payouts }, stamp);
+    const res = await pushToGist(syncConfig.token, syncConfig.gistId, {
+      accounts,
+      expenses,
+      payouts,
+      updatedAt: stamp,
+    });
+    if (res.error) {
+      setSyncStatus('error');
+      setLastSyncError(res.error);
+      addToast(res.error, 'error');
+      return;
+    }
+    setSyncStatus('synced');
+    setLastSyncedAt(new Date().toISOString());
+    addToast('Pushed local records to GitHub Gist');
+  };
+
+  const handleDisconnectGist = () => {
+    clearGistConfig();
+    setSyncConfig(null);
+    setSyncStatus('disconnected');
+    setLastSyncError(null);
+    setLastSyncedAt(null);
+    addToast('Disconnected from GitHub Gist (local data kept)', 'info');
+  };
 
   const existingFirms = useMemo(() => {
     return Array.from(
@@ -100,7 +376,7 @@ export const App: React.FC = () => {
   const handleExportBackup = () => {
     const payload = {
       version: 2,
-      exportedAt: new Date().toISOString(),
+      updatedAt: localUpdatedAtRef.current || new Date().toISOString(),
       accounts,
       expenses,
       payouts,
@@ -128,7 +404,7 @@ export const App: React.FC = () => {
       setConfirmState({
         title: 'Restore Backup?',
         message: `Import ${next.accounts.length} account(s), ${next.expenses.length} expense(s), and ${next.payouts.length} payout(s)?`,
-        detail: 'This will replace the records currently saved in this browser.',
+        detail: 'This will replace the records currently saved here (and sync to Cloud if connected).',
         confirmLabel: 'Restore Backup',
         variant: 'warn',
         onConfirm: () => {
@@ -385,6 +661,12 @@ export const App: React.FC = () => {
         onNavigate={setActivePage}
         onExportBackup={handleExportBackup}
         onImportBackupFile={handleImportBackupFile}
+        syncConfig={syncConfig}
+        syncStatus={syncStatus}
+        onOpenSyncModal={() => setSyncModalOpen(true)}
+        onQuickSync={() => {
+          if (syncConfig) void runSmartSync(syncConfig, false);
+        }}
         mobileOpen={mobileMenuOpen}
         onMobileOpenChange={setMobileMenuOpen}
         counts={navCounts}
@@ -455,6 +737,19 @@ export const App: React.FC = () => {
       </main>
 
       {/* Modals */}
+      <CloudSyncModal
+        open={syncModalOpen}
+        config={syncConfig}
+        status={syncStatus}
+        lastSyncedAt={lastSyncedAt}
+        lastError={lastSyncError}
+        onClose={() => setSyncModalOpen(false)}
+        onConnect={handleConnectGist}
+        onPullNow={handleManualPull}
+        onPushNow={handleManualPush}
+        onDisconnect={handleDisconnectGist}
+      />
+
       <AccountModal
         open={accountModalOpen}
         editingAccount={editingAccount}

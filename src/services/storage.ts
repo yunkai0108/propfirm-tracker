@@ -145,30 +145,39 @@ function sanitizePayout(r: any): Payout {
   };
 }
 
-export function loadLocalStore(): { accounts: Account[]; expenses: Expense[]; payouts: Payout[] } {
+export function loadLocalStore(): {
+  accounts: Account[];
+  expenses: Expense[];
+  payouts: Payout[];
+  updatedAt: string | null;
+} {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { accounts: [], expenses: [], payouts: [] };
+    if (!raw) return { accounts: [], expenses: [], payouts: [], updatedAt: null };
     const parsed = JSON.parse(raw);
     return {
       accounts: Array.isArray(parsed?.accounts) ? parsed.accounts.map(sanitizeAccount) : [],
       expenses: Array.isArray(parsed?.expenses) ? parsed.expenses.map(sanitizeExpense) : [],
       payouts: Array.isArray(parsed?.payouts) ? parsed.payouts.map(sanitizePayout) : [],
+      updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : null,
     };
   } catch {
-    return { accounts: [], expenses: [], payouts: [] };
+    return { accounts: [], expenses: [], payouts: [], updatedAt: null };
   }
 }
 
-export function saveLocalStore(data: {
-  accounts: Account[];
-  expenses: Expense[];
-  payouts: Payout[];
-}): boolean {
+export function saveLocalStore(
+  data: {
+    accounts: Account[];
+    expenses: Expense[];
+    payouts: Payout[];
+  },
+  updatedAt?: string
+): boolean {
   try {
     const payload: LocalStoreData = {
       version: 2,
-      updatedAt: new Date().toISOString(),
+      updatedAt: updatedAt || new Date().toISOString(),
       accounts: data.accounts,
       expenses: data.expenses,
       payouts: data.payouts,
@@ -181,7 +190,7 @@ export function saveLocalStore(data: {
 }
 
 export function parseBackupJson(rawText: string): {
-  data: { accounts: Account[]; expenses: Expense[]; payouts: Payout[] } | null;
+  data: { accounts: Account[]; expenses: Expense[]; payouts: Payout[]; updatedAt: string | null } | null;
   error: string | null;
 } {
   try {
@@ -202,6 +211,7 @@ export function parseBackupJson(rawText: string): {
         accounts: Array.isArray(parsed.accounts) ? parsed.accounts.map(sanitizeAccount) : [],
         expenses: Array.isArray(parsed.expenses) ? parsed.expenses.map(sanitizeExpense) : [],
         payouts: Array.isArray(parsed.payouts) ? parsed.payouts.map(sanitizePayout) : [],
+        updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : null,
       },
     };
   } catch {

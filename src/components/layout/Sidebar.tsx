@@ -2,21 +2,29 @@ import React, { useEffect, useRef } from 'react';
 import {
   Activity,
   Briefcase,
+  Cloud,
+  CloudOff,
   CreditCard,
   Download,
   LayoutDashboard,
   Menu,
+  RefreshCw,
   Upload,
   Wallet,
   X,
 } from 'lucide-react';
 import type { PageId } from '../../types';
+import type { GistConfig, SyncStatus } from '../../services/gistSync';
 
 interface SidebarProps {
   activePage: PageId;
   onNavigate: (page: PageId) => void;
   onExportBackup: () => void;
   onImportBackupFile: (file: File) => void;
+  syncConfig: GistConfig | null;
+  syncStatus: SyncStatus;
+  onOpenSyncModal: () => void;
+  onQuickSync: () => void;
   mobileOpen: boolean;
   onMobileOpenChange: (open: boolean) => void;
   counts: {
@@ -42,6 +50,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onNavigate,
   onExportBackup,
   onImportBackupFile,
+  syncConfig,
+  syncStatus,
+  onOpenSyncModal,
+  onQuickSync,
   mobileOpen,
   onMobileOpenChange,
   counts,
@@ -147,16 +159,73 @@ export const Sidebar: React.FC<SidebarProps> = ({
         ))}
       </nav>
 
-      {/* Local Data Backup Footer */}
+      {/* Cloud Sync & Local Backup Footer */}
       <div className="border-t border-white/[0.07] p-3">
         <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-2.5">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-300">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-            Saved locally
-          </div>
-          <p className="mt-0.5 text-[10px] leading-snug text-zinc-500">
-            Stored in this browser. Export JSON anytime for backup.
-          </p>
+          {syncConfig ? (
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                id={`${prefix}btn-cloud-sync`}
+                onClick={() => {
+                  onOpenSyncModal();
+                  onMobileOpenChange(false);
+                }}
+                className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[11px] font-medium text-zinc-200 hover:text-white"
+              >
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                    syncStatus === 'error'
+                      ? 'bg-rose-400'
+                      : syncStatus === 'syncing'
+                        ? 'bg-amber-400'
+                        : 'bg-emerald-400'
+                  }`}
+                />
+                <span className="truncate">
+                  {syncStatus === 'syncing'
+                    ? 'Syncing...'
+                    : syncStatus === 'error'
+                      ? 'Sync error'
+                      : `Gist · @${syncConfig.username}`}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={onQuickSync}
+                disabled={syncStatus === 'syncing'}
+                title="Sync now"
+                aria-label="Sync now"
+                className="rounded p-1 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-100 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              id={`${prefix}btn-cloud-sync`}
+              onClick={() => {
+                onOpenSyncModal();
+                onMobileOpenChange(false);
+              }}
+              className="flex w-full items-center justify-between rounded-md border border-white/[0.09] bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 transition-colors hover:bg-white/[0.08] hover:text-white"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Cloud className="h-3.5 w-3.5 text-emerald-400" />
+                Cloud Sync
+              </span>
+              <span className="text-[10px] text-zinc-500">Setup</span>
+            </button>
+          )}
+
+          {!syncConfig && (
+            <div className="mt-2 flex items-center gap-1.5 text-[10px] text-zinc-500">
+              <CloudOff className="h-3 w-3 shrink-0" />
+              <span>Local browser only</span>
+            </div>
+          )}
+
           <div className="mt-2.5 grid grid-cols-2 gap-1.5">
             <button
               type="button"
@@ -212,7 +281,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span className="text-sm font-semibold tracking-tight text-zinc-100">PropFirm Tracker</span>
           </div>
         </div>
-        <span className="font-numeric text-xs capitalize text-zinc-400">{activePage}</span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenSyncModal}
+            aria-label="Cloud sync settings"
+            className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-1 text-[11px] text-zinc-300"
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                !syncConfig
+                  ? 'bg-zinc-500'
+                  : syncStatus === 'error'
+                    ? 'bg-rose-400'
+                    : syncStatus === 'syncing'
+                      ? 'bg-amber-400'
+                      : 'bg-emerald-400'
+              }`}
+            />
+            {syncConfig ? 'Synced' : 'Sync'}
+          </button>
+          <span className="font-numeric text-xs capitalize text-zinc-400">{activePage}</span>
+        </div>
       </header>
 
       {/* Desktop Fixed Sidebar */}
